@@ -481,6 +481,10 @@ unique_ptr<TableRef> PythonReplacementScan::Replace(ClientContext &context, Repl
 	if (!Settings::Get<EnableExternalAccessSetting>(config)) {
 		return nullptr;
 	}
+	if (!input.catalog_name.empty() || !input.schema_name.empty()) {
+		// Only an unqualified name can be that of a Python variable
+		return nullptr;
+	}
 
 	if (auto resolved = state->RecallResolved(table_name)) {
 		return resolved;
