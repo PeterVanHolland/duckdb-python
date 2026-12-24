@@ -186,6 +186,10 @@ FAILURES = [
     case("ambiguous_table", AMBIGUOUS, "s.t", duckdb.BinderException),
     # A schema wins over a frame registered with the whole dotted name, as in SQL.
     case("dotted_frame_beside_schema", BASE, "s.r", duckdb.CatalogException),
+    # A variable is read by its name alone.
+    case("variable_name_in_schema", BASE, "main.frame_var", duckdb.CatalogException),
+    case("variable_name_in_catalog", BASE, "other.frame_var", duckdb.CatalogException),
+    case("variable_name_in_catalog_schema", BASE, "other.main.frame_var", duckdb.CatalogException),
 ]
 
 FILES = [
@@ -281,6 +285,14 @@ def test_fails_as_sql_fails_inside_a_transaction(setup, name, error, sql):
     assert table_failure == failure(setup, lambda con: con.sql(f"FROM {sql}"), in_transaction=True)
 
 
+def test_delete_with_a_missing_table_named_like_a_variable_keeps_the_rows():
+    orders = pd.DataFrame({"k": [3]})  # noqa: F841
+    with connect(["CREATE TABLE archive AS SELECT unnest([1, 2, 3]) AS k"]) as con:
+        with pytest.raises(duckdb.CatalogException):
+            con.execute("DELETE FROM archive WHERE k NOT IN (SELECT k FROM memory.main.orders)")
+        assert con.execute("SELECT k FROM archive ORDER BY k").fetchall() == [(1,), (2,), (3,)]
+
+
 @pytest.mark.parametrize(
     ("setup", "name", "column", "row"),
     [
@@ -328,6 +340,13 @@ def test_reads_a_file_by_absolute_path(files, in_transaction):
             begin(con)
         assert con.table(str(files / "dir.d" / "people.csv")).fetchall() == [("file dir.d/people.csv",)]
         assert writes_after_second_insert(con, in_transaction) == ([(1,), (2,)] if in_transaction else [(2,)])
+
+
+@pytest.mark.usefixtures("files")
+def test_sql_reads_a_file_and_not_a_variable_named_like_its_extension():
+    csv = pd.DataFrame({"k": ["frame named csv"]})  # noqa: F841
+    with connect([WRITES]) as con:
+        assert con.sql("FROM people.csv").fetchall() == [("file people.csv",)]
 
 
 @pytest.mark.usefixtures("files")
